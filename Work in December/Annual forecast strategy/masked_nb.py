@@ -150,10 +150,11 @@ class SpeedReport(Callback):
     the data loader, and the projected hours for one epoch and for the whole planned run.
     It only prints; it never stops training (use pytorch_lightning's Timer for a wall-clock cap)."""
 
-    def __init__(self, updates_per_epoch, planned_updates, after=25, warmup=5, max_hours=None):
+    def __init__(self, updates_per_epoch, planned_updates, after=25, warmup=5, max_hours=None, max_wait_seconds=120):
         super().__init__()
         self.updates_per_epoch, self.planned_updates = int(updates_per_epoch), int(planned_updates)
         self.after, self.warmup, self.max_hours = int(after), int(warmup), max_hours
+        self.max_wait_seconds, self._t_first = float(max_wait_seconds), None
         self._t_end_prev = None
         self._t_start = None
         self.compute, self.wait = [], []
@@ -172,11 +173,17 @@ class SpeedReport(Callback):
             torch.cuda.synchronize()
         self._t_end_prev = time.perf_counter()
         self.compute.append(self._t_end_prev - self._t_start)
-        if self.done or len(self.compute) < self.after:
+        if self._t_first is None:
+            self._t_first = self._t_start
+        if self.done:
+            return
+        slow = (self._t_end_prev - self._t_first) >= self.max_wait_seconds and len(self.compute) >= 2
+        if len(self.compute) < self.after and not slow:
             return
         self.done = True
-        c = float(np.mean(self.compute[self.warmup:]))
-        w = float(np.mean(self.wait[self.warmup:])) if len(self.wait) > self.warmup else 0.0
+        skip = self.warmup if len(self.compute) > self.warmup + 1 else (1 if len(self.compute) > 1 else 0)
+        c = float(np.mean(self.compute[skip:]))
+        w = float(np.mean(self.wait[skip:])) if len(self.wait) > skip else 0.0
         per = c + w
         dev = "GPU " + torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU (no GPU found!)"
         ep_h, run_h = per * self.updates_per_epoch / 3600.0, per * self.planned_updates / 3600.0
