@@ -102,10 +102,18 @@ class SaveAtSteps(Callback):
     dirpath : the model's checkpoint folder (darts_logs/<model>/checkpoints), so Darts can load them by file name.
     """
 
-    def __init__(self, steps: dict, dirpath: str):
+    def __init__(self, steps: dict, dirpath: str, already_done_through: int = 0):
         self.steps = {str(k): int(v) for k, v in steps.items()}
         self.dirpath = dirpath
         self.saved = {}
+        if already_done_through:                 # resuming: snapshots up to this step exist already; do not rewrite them
+            snap_file = os.path.join(dirpath, "snapshots.json")
+            if os.path.exists(snap_file):
+                with open(snap_file) as f:
+                    self.saved = {k: v for k, v in json.load(f).items() if int(v.get("step", 0)) <= already_done_through}
+            for name, step in self.steps.items():
+                if step <= already_done_through and name not in self.saved:
+                    self.saved[name] = dict(file=None, step=int(step))
 
     def on_train_batch_end(self, trainer, pl_module, outputs, batch, batch_idx):
         for name, step in self.steps.items():
@@ -122,9 +130,12 @@ class SaveAtSteps(Callback):
 class ValHistory(Callback):
     """After every real validation run, append (step, val_loss) to a json file and track the best step."""
 
-    def __init__(self, path: str):
+    def __init__(self, path: str, resume_from_step=None):
         self.path = path
         self.rows = []
+        if resume_from_step is not None and os.path.exists(path):      # keep the history up to the snapshot we resume from
+            with open(path) as f:
+                self.rows = [r for r in json.load(f)["history"] if int(r["step"]) <= int(resume_from_step)]
 
     def on_validation_end(self, trainer, pl_module):
         if trainer.sanity_checking:
