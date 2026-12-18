@@ -28,6 +28,8 @@ import numpy as np
 import pandas as pd
 import torch
 from pytorch_lightning import Callback
+from pytorch_lightning.callbacks import TQDMProgressBar
+from pytorch_lightning.callbacks.progress.tqdm_progress import convert_inf
 from darts.utils.likelihood_models import NegativeBinomialLikelihood
 
 
@@ -156,6 +158,23 @@ class ValHistory(Callback):
 # --------------------------------------------------------------------------------------------------
 # 3. Pure helpers
 # --------------------------------------------------------------------------------------------------
+class ResumeAwareProgressBar(TQDMProgressBar):
+    """Lightning does not call on_train_epoch_start for the unfinished epoch of a RESUMED run, so its bar reads 'Training: n/?' with
+    no epoch number and no total. This bar labels that epoch ('Epoch 1') and fills in the total and the batches already done.
+    It changes the display only."""
+
+    def on_train_start(self, trainer, pl_module):
+        super().on_train_start(trainer, pl_module)
+        done = int(trainer.fit_loop.epoch_loop.batch_progress.current.ready)
+        if done > 0:
+            bar = self.train_progress_bar
+            bar.reset(convert_inf(self.total_train_batches))
+            bar.initial = done
+            bar.n = done
+            bar.set_description(f"Epoch {trainer.current_epoch}")
+            bar.refresh()
+
+
 class SpeedReport(Callback):
     """After `after` updates print: seconds per update, how much of it was computing and how much was waiting for
     the data loader, and the projected hours for one epoch and for the whole planned run.
